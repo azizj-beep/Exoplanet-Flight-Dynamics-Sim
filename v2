@@ -1,0 +1,318 @@
+import math
+import tkinter as tk
+from tkinter import messagebox
+
+
+# =========================================================================
+# 1. CELESTIAL BODY DEFINITION (CustomPlanet Class)
+# =========================================================================
+class CustomPlanet:
+    def __init__(self, name, mass, radius, surface_density, molar_mass, temperature):
+        self.name = name  # اسم الكوكب
+        self.mass = mass  # كتلة الكوكب بالكيلوغرام (kg)
+        self.radius = radius  # نصف قطر الكوكب بالأمتار (m)
+        self.rho_0 = surface_density  # كثافة الغلاف الجوي عند السطح (kg/m³)
+        self.m_molar = molar_mass  # الكتلة المولية للغاز (kg/mol)
+        self.temp = temperature  # درجة حرارة السطح بـ الكلفن (K)
+        self.G = 6.67430e-11  # ثابت الجاذبية العام
+        self.R_GAS = 8.314  # الثابت العام للغازات
+
+    def get_gravity(self, altitude):
+        """حساب الجاذبية المتغيرة بناءً على الارتفاع عن مركز الكوكب"""
+        return (self.G * self.mass) / ((self.radius + altitude) ** 2)
+
+    def get_atmospheric_density(self, altitude):
+        """حساب كثافة الهواء الديناميكية عند ارتفاع معين باستخدام المعادلة البارومترية"""
+        if self.rho_0 <= 0 or altitude < 0:
+            return 0.0
+        g = self.get_gravity(altitude)
+        return self.rho_0 * math.exp((-self.m_molar * g * altitude) / (self.R_GAS * self.temp))
+
+
+# ======class Airplane:===================================================================
+# 2. AIRCRAFT PROPERTIES & FLIGHT DYNAMICS (Airplane Class)
+# =========================================================================
+    def __init__(self, mass, wing_area, initial_alt, forward_velocity):
+        self.mass = mass  # كتلة الطائرة (kg)
+        self.wing_area = wing_area  # مساحة أجنحة الطائرة (m²)
+        self.initial_alt = initial_alt
+        self.altitude = initial_alt  # الارتفاع الحالي (m)
+        self.forward_vel = forward_velocity  # السرعة الأمامية الثابتة عبر الهواء (m/s)
+        self.vertical_vel = 0.0  # السرعة العمودية (معدل الصعود أو الهبوط)
+        self.time = 0.0  # عداد وقت الرحلة
+        self.cl = 1.2  # معامل الرفع (Lift Coefficient)
+
+    def reset(self):
+        """إعادة تعيين حالة الطائرة للمقادير الابتدائية"""
+        self.altitude = self.initial_alt
+        self.vertical_vel = 0.0
+        self.time = 0.0
+
+    def compute_next_frame(self, planet, dt=1.0):
+        """حساب قوى الديناميكا الهوائية وتحديث حالة الطيران للإطار التالي"""
+        if self.altitude <= 0:
+            self.altitude = 0.0
+            self.vertical_vel = 0.0
+            return
+
+        # أ) جلب بيانات البيئة عند الارتفاع الحالي
+        g = planet.get_gravity(self.altitude)
+        density = planet.get_atmospheric_density(self.altitude)
+
+        # ب) حساب قوة الرفع الهوائية: L = 0.5 * rho * v² * Cl * A
+        f_lift = 0.5 * density * (self.forward_vel ** 2) * self.cl * self.wing_area
+
+        # ج) حساب قوة الوزن الجاذبية: W = m * g
+        f_weight = self.mass * g
+
+        # د) تطبيق قانون نيوتن الثاني للحركة العمودية
+        f_net_vertical = f_lift - f_weight
+        vertical_acceleration = f_net_vertical / self.mass
+
+        # هـ) التكامل العددي لتحديث السرعة والارتفاع
+        self.vertical_vel += vertical_acceleration * dt
+        self.altitude += self.vertical_vel * dt
+        self.time += dt
+
+        # التحقق من الارتطام بالأرض
+        if self.altitude < 0:
+            self.altitude = 0.0
+            self.vertical_vel = 0.0
+
+
+# =========================================================================
+# 3. GRAPHICAL USER INTERFACE & VISUAL PLOTTER (FlightSimulatorGUI Class)
+# =========================================================================
+class FlightSimulatorGUI:
+    def __init__(self):
+        self.root = tk.Tk()
+        self.root.title("AeroFlight Physics Simulator Pro")
+        self.root.geometry("1100x600")
+        self.root.configure(bg="#121212")
+
+        self.running = False
+        self.frame_count = 0
+        self.max_altitude_scale = 40000.0  # مقياس الارتفاع الأقصى للرادار
+
+        # بناء واجهة المستخدم
+        self.setup_styles()
+        self.create_widgets()
+
+        # تعيين الكائنات الافتراضية (كوكب الأرض كمثال مبدئي)
+        self.update_simulation_objects()
+
+        self.root.mainloop()
+
+    def setup_styles(self):
+        self.bg_dark = "#1e1e1e"
+        self.fg_green = "#00ff00"
+        self.fg_white = "#ffffff"
+        self.btn_bg = "#333333"
+
+    def create_widgets(self):
+        # ---------------- لوحة الإدخال والتحكم اليسرى ----------------
+        self.left_panel = tk.Frame(self.root, bg=self.bg_dark, width=300, bd=2, relief="groove")
+        self.left_panel.pack(side="left", fill="both", padx=10, pady=10)
+
+        tk.Label(self.left_panel, text="PLANET CONFIGURATION", font=("Courier", 12, "bold"), fg=self.fg_green,
+                 bg=self.bg_dark).pack(pady=10)
+
+        # حقول الإدخال مع القيم الافتراضية لكوكب الأرض
+        self.inputs = {}
+        fields = [
+            ("Planet Name", "Earth"),
+            ("Mass (kg)", "5.97e24"),
+            ("Radius (m)", "6371000"),
+            ("Surface Density (kg/m³)", "1.225"),
+            ("Molar Mass (kg/mol)", "0.028"),
+            ("Temperature (K)", "288"),
+            ("Aircraft Forward Speed (m/s)", "250"),
+            ("Initial Altitude (m)", "10000")
+        ]
+
+        for label_text, default_val in fields:
+            frame = tk.Frame(self.left_panel, bg=self.bg_dark)
+            frame.pack(fill="x", padx=10, pady=3)
+            lbl = tk.Label(frame, text=label_text, font=("Courier", 9), fg=self.fg_white, bg=self.bg_dark, width=24,
+                           anchor="w")
+            lbl.pack(side="left")
+            entry = tk.Entry(frame, font=("Courier", 9), bg="#000000", fg=self.fg_green, insertbackground=self.fg_green,
+                             width=12)
+            entry.insert(0, default_val)
+            entry.pack(side="right", expand=True, fill="x")
+            self.inputs[label_text] = entry
+
+        # أزرار التحكم
+        btn_frame = tk.Frame(self.left_panel, bg=self.bg_dark)
+        btn_frame.pack(fill="x", pady=20, padx=10)
+
+        self.start_btn = tk.Button(btn_frame, text="START", font=("Courier", 10, "bold"), bg="#005500",
+                                   fg=self.fg_white, command=self.start_sim)
+        self.start_btn.pack(side="left", fill="x", expand=True, padx=2)
+
+        self.pause_btn = tk.Button(btn_frame, text="PAUSE", font=("Courier", 10, "bold"), bg="#555500",
+                                   fg=self.fg_white, command=self.pause_sim, state="disabled")
+        self.pause_btn.pack(side="left", fill="x", expand=True, padx=2)
+
+        self.reset_btn = tk.Button(btn_frame, text="RESET", font=("Courier", 10, "bold"), bg="#550000",
+                                   fg=self.fg_white, command=self.reset_sim)
+        self.reset_btn.pack(side="left", fill="x", expand=True, padx=2)
+
+        # ---------------- لوحة البيانات النصية الوسطى ----------------
+        self.mid_panel = tk.Frame(self.root, bg=self.bg_dark, bd=2, relief="groove")
+        self.mid_panel.pack(side="left", fill="both", expand=True, padx=5, pady=10)
+
+        tk.Label(self.mid_panel, text="LIVE DATA TELEMETRY", font=("Courier", 12, "bold"), fg=self.fg_green,
+                 bg=self.bg_dark).pack(pady=5)
+
+        self.console = tk.Text(self.mid_panel, font=("Courier", 9), bg="#000000", fg=self.fg_green, width=50, height=25)
+        self.console.pack(padx=10, pady=5, fill="both", expand=True)
+        self.clear_and_header_console()
+
+        # ---------------- لوحة الرادار اليمنى ----------------
+        self.right_panel = tk.Frame(self.root, bg=self.bg_dark, bd=2, relief="groove")
+        self.right_panel.pack(side="right", fill="both", padx=10, pady=10)
+
+        tk.Label(self.right_panel, text="FLIGHT PATH RADAR PLOT", font=("Courier", 12, "bold"), fg=self.fg_green,
+                 bg=self.bg_dark).pack(pady=5)
+
+        self.canvas = tk.Canvas(self.right_panel, width=320, height=450, bg="#000000",
+                                highlightbackground=self.fg_green)
+        self.canvas.pack(padx=10, pady=5)
+        self.draw_radar_grid()
+
+    def clear_and_header_console(self):
+        self.console.delete("1.0", tk.END)
+        headers = f"{'Frame':<7}{'Time(s)':<9}{'Altitude(m)':<15}{'V-Vel(m/s)':<12}{'Status'}\n"
+        self.console.insert(tk.END, headers + "-" * 55 + "\n")
+
+    def draw_radar_grid(self):
+        self.canvas.delete("all")
+        # رسم خطوط الشبكة للارتفاعات من 0 إلى المقياس الأقصى
+        for i in range(5):
+            h_marker = (self.max_altitude_scale / 4) * i
+            y_pixel = 430 - int((h_marker / self.max_altitude_scale) * 400)
+            self.canvas.create_line(40, y_pixel, 320, y_pixel, fill="#222222", dash=(4, 2))
+            self.canvas.create_text(22, y_pixel, text=f"{int(h_marker // 1000)}k", fill="#888888", font=("Courier", 8))
+
+        # خط البداية الرأسي
+        self.canvas.create_line(40, 10, 40, 430, fill="#333333")
+
+    def update_simulation_objects(self):
+        try:
+            name = self.inputs["Planet Name"].get()
+            mass = float(self.inputs["Mass (kg)"].get())
+            radius = float(self.inputs["Radius (m)"].get())
+            density = float(self.inputs["Surface Density (kg/m³)"].get())
+            molar = float(self.inputs["Molar Mass (kg/mol)"].get())
+            temp = float(self.inputs["Temperature (K)"].get())
+            speed = float(self.inputs["Aircraft Forward Speed (m/s)"].get())
+            init_alt = float(self.inputs["Initial Altitude (m)"].get())
+
+            self.planet = CustomPlanet(name, mass, radius, density, molar, temp)
+            self.airplane = Airplane(mass=5000.0, wing_area=30.0, initial_alt=init_alt, forward_velocity=speed)
+
+            # ضبط مقياس الرادار تلقائياً إذا كان الارتفاع الابتدائي أعلى من المعتاد
+            if init_alt > self.max_altitude_scale:
+                self.max_altitude_scale = init_alt * 1.5
+                self.draw_radar_grid()
+            return True
+        except ValueError:
+            messagebox.showerror("Input Error", "Please ensure all physics parameters are valid numbers.")
+            return False
+
+    def start_sim(self):
+        if not self.running:
+            if self.frame_count == 0:
+                if not self.update_simulation_objects():
+                    return
+            self.running = True
+            self.start_btn.config(state="disabled")
+            self.pause_btn.config(state="normal")
+            self.toggle_inputs(state="disabled")
+            self.run_simulation_loop()
+
+    def pause_sim(self):
+        self.running = False
+        self.start_btn.config(state="normal", text="RESUME")
+        self.pause_btn.config(state="disabled")
+
+    def reset_sim(self):
+        self.running = False
+        self.frame_count = 0
+        self.start_btn.config(state="normal", text="START")
+        self.pause_btn.config(state="disabled")
+        self.toggle_inputs(state="normal")
+        self.clear_and_header_console()
+        self.draw_radar_grid()
+        if hasattr(self, 'prev_x'):
+            del self.prev_x
+            del self.prev_y
+
+    def toggle_inputs(self, state):
+        for entry in self.inputs.values():
+            entry.config(state=state)
+
+    def run_simulation_loop(self):
+        if not self.running:
+            return
+
+        self.frame_count += 1
+        self.airplane.compute_next_frame(self.planet, dt=1.0)
+
+        # تحديد الحالة الجوية للطائرة
+        if self.airplane.altitude <= 0:
+            status = "CRASHED"
+        elif self.airplane.vertical_vel > 0.5:
+            status = "CLIMBING"
+        elif self.airplane.vertical_vel < -0.5:
+            status = "DESCENDING"
+        else:
+            status = "STABLE"
+
+        # إضافة البيانات للـ Console
+        row = f"#{self.frame_count:<6}{self.airplane.time:<9.1f}{self.airplane.altitude:<15.1f}{self.airplane.vertical_vel:<12.2f}{status}\n"
+        self.console.insert(tk.END, row)
+        self.console.see(tk.END)
+
+        # رسم المسار على الكانفاس (الرادار)
+        # تحويل الإحداثيات الفيزيائية إلى بكسل
+        pixel_x = 40 + (self.frame_count * 4)
+        pixel_y = 430 - int((self.airplane.altitude / self.max_altitude_scale) * 400)
+
+        # منع خروج الرسم من حدود الكانفاس يميناً (عمل مسح وتمرير تلقائي إذا لزم الأمر)
+        if pixel_x > 320:
+            pixel_x = 40
+            self.canvas.delete("dot", "line")
+            if hasattr(self, 'prev_x'):
+                del self.prev_x
+
+        # رسم نقطة التتبع الحالية
+        self.canvas.create_oval(pixel_x - 2, pixel_y - 2, pixel_x + 2, pixel_y + 2, fill=self.fg_green, tags="dot")
+
+        # ربط النقاط بخط متصل لإظهار المنحنى بشكل مرن
+        if hasattr(self, 'prev_x') and self.prev_x < pixel_x:
+            self.canvas.create_line(self.prev_x, self.prev_y, pixel_x, pixel_y, fill=self.fg_green, width=2,
+                                    tags="line")
+
+        self.prev_x = pixel_x
+        self.prev_y = pixel_y
+
+        # إنهاء المحاكاة عند الاصطدام بالأرض
+        if self.airplane.altitude <= 0:
+            self.running = False
+            self.console.insert(tk.END, "-" * 55 + "\n[Flight Terminated: Aircraft Hit Surface]")
+            self.start_btn.config(state="disabled")
+            self.pause_btn.config(state="disabled")
+            return
+
+        # تكرار الإطار التالي بعد 100 ميلي ثانية (لجعل الحركة أسرع وأكثر سلاسة)
+        self.root.after(100, self.run_simulation_loop)
+
+
+# =========================================================================
+# 4. EXECUTION ENTRY POINT
+# =========================================================================
+if __name__ == "__main__":
+    # تشغيل التطبيق مباشرة بدون ترمينال
+    FlightSimulatorGUI()
